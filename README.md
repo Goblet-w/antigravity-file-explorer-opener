@@ -2,6 +2,18 @@
 
 一个用于 **Google Antigravity** 的轻量官方插件（MCP App + 全局规则）：无需在对话中手动复制路径，即可在**对话内联卡片**和**侧边栏面板**中一键点击 **Show in File Explorer** 打开系统文件管理器并高亮选中目标文件。
 
+## 效果预览
+
+### 1. 对话内联卡片（自动展示）
+当对话中创建、修改、编译或引用本地文件时，回复下方会自动展示带 **Show in File Explorer** 与 **复制路径** 按钮的卡片：
+
+![对话内联文件定位卡片](assets/demo-inline-card.png)
+
+### 2. 侧边栏 File Explorer 面板（自动提取对话链接）
+点击右侧辅助面板 **`+` → `File Explorer`**（或左侧边栏 **`File Explorer`**），可自动提取当前与近期对话中的所有文件链接、查看历史记录或直接输入路径定位：
+
+![侧边栏 File Explorer 面板](assets/demo-side-pane.png)
+
 ## 核心功能
 
 1. **对话内联交互卡片（`show_files` + `rules/AGENTS.md`）**
