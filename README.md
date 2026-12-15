@@ -27,7 +27,7 @@
 ### 方式一：使用 Antigravity CLI 一键安装（推荐）
 
 ```bash
-agy plugin install https://github.com/<your-username>/file-explorer-opener
+agy plugin install https://github.com/Goblet-w/antigravity-file-explorer-opener
 ```
 
 ### 方式二：手动 `git clone` 安装（无需 `agy` CLI）
@@ -35,13 +35,13 @@ agy plugin install https://github.com/<your-username>/file-explorer-opener
 - **Windows (PowerShell)**：
 
   ```powershell
-  git clone https://github.com/<your-username>/file-explorer-opener.git "$HOME\.gemini\config\plugins\file-explorer-opener"
+  git clone https://github.com/Goblet-w/antigravity-file-explorer-opener.git "$HOME\.gemini\config\plugins\file-explorer-opener"
   ```
 
 - **macOS / Linux**：
 
   ```bash
-  git clone https://github.com/<your-username>/file-explorer-opener.git ~/.gemini/config/plugins/file-explorer-opener
+  git clone https://github.com/Goblet-w/antigravity-file-explorer-opener.git ~/.gemini/config/plugins/file-explorer-opener
   ```
 
 克隆完成后，Antigravity 会自动发现并加载插件（在 **Customizations > Installed** 中可查看或开关）。
