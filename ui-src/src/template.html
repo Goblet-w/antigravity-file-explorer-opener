@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>File Explorer Opener</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-primary: var(--color-background-primary, #ffffff);
+      --bg-secondary: var(--color-background-secondary, #f6f8fa);
+      --bg-tertiary: var(--color-background-tertiary, #eef1f5);
+      --bg-info: var(--color-background-info, #eff6ff);
+      --bg-success: var(--color-background-success, #ecfdf5);
+      --bg-danger: var(--color-background-danger, #fef2f2);
+      --bg-warning: var(--color-background-warning, #fffbeb);
+      --text-primary: var(--color-text-primary, #1f2328);
+      --text-secondary: var(--color-text-secondary, #59636e);
+      --text-tertiary: var(--color-text-tertiary, #7d8590);
+      --text-info: var(--color-text-info, #1d4ed8);
+      --text-success: var(--color-text-success, #15803d);
+      --text-danger: var(--color-text-danger, #b91c1c);
+      --text-warning: var(--color-text-warning, #b45309);
+      --border-primary: var(--color-border-primary, #d0d7de);
+      --border-secondary: var(--color-border-secondary, #e5e9f0);
+      --border-info: var(--color-border-info, #93c5fd);
+      --ring-primary: var(--color-ring-primary, #2563eb);
+      --font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: var(--font-family);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .app-root {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .app-root.mode-panel {
+      padding: 12px 14px;
+      min-height: 100vh;
+    }
+
+    .header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .title-icon {
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+      color: #d97706;
+    }
+
+    .title-text {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-secondary);
+      flex-shrink: 0;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-tertiary);
+    }
+
+    .btn:focus-visible {
+      outline: 2px solid var(--ring-primary);
+      outline-offset: 1px;
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+
+    .btn-primary {
+      background: var(--bg-info);
+      color: var(--text-info);
+      border-color: var(--border-info);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(0.96);
+    }
+
+    .btn-success {
+      background: var(--bg-success) !important;
+      color: var(--text-success) !important;
+      border-color: transparent !important;
+    }
+
+    .btn-sm {
+      padding: 4px 8px;
+      font-size: 11.5px;
+    }
+
+    .manual-bar {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .input, .select {
+      width: 100%;
+      padding: 6px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border-primary);
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12px;
+      min-width: 0;
+    }
+
+    .input:focus, .select:focus {
+      outline: 2px solid var(--ring-primary);
+      outline-offset: -1px;
+    }
+
+    .tabs-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-secondary);
+      padding-bottom: 6px;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+    }
+
+    .tab-btn {
+      padding: 5px 10px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .tab-btn.active {
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+      border-color: var(--border-secondary);
+    }
+
+    .controls-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .file-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .file-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-secondary);
+      background: var(--bg-secondary);
+    }
+
+    .file-row:hover {
+      border-color: var(--border-primary);
+    }
+
+    .file-info {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .item-icon {
+      width: 16px;
+      height: 16px;
+      margin-top: 2px;
+      flex-shrink: 0;
+      color: var(--text-secondary);
+    }
+
+    .item-icon.dir {
+      color: #d97706;
+    }
+
+    .file-text {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .file-title-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .file-name {
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--text-primary);
+      word-break: break-word;
+    }
+
+    .note-pill {
+      font-size: 11px;
+      padding: 0 6px;
+      border-radius: 4px;
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+    }
+
+    .missing-pill {
+      font-size: 11px;
+      padding: 0 6px;
+      border-radius: 4px;
+      background: var(--bg-warning);
+      color: var(--text-warning);
+    }
+
+    .file-path {
+      font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: 11px;
+      color: var(--text-secondary);
+      word-break: break-all;
+      margin-top: 2px;
+    }
+
+    .file-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .toast {
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      border: 1px solid var(--border-secondary);
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+    }
+
+    .toast.info {
+      background: var(--bg-info);
+      color: var(--text-info);
+      border-color: var(--border-info);
+    }
+
+    .toast.warning {
+      background: var(--bg-warning);
+      color: var(--text-warning);
+    }
+
+    .toast.error {
+      background: var(--bg-danger);
+      color: var(--text-danger);
+    }
+
+    .empty-state {
+      padding: 18px 12px;
+      text-align: center;
+      color: var(--text-secondary);
+      border: 1px dashed var(--border-primary);
+      border-radius: 8px;
+      background: var(--bg-secondary);
+      font-size: 12px;
+    }
+
+    @media (max-width: 520px) {
+      .file-row {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .file-actions {
+        justify-content: flex-end;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="app-root">
+    <div class="empty-state">正在加载 File Explorer...</div>
+  </div>
+  <script>/*__BUNDLE_JS__*/</script>
+</body>
+</html>
