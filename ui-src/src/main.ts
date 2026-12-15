@@ -11,25 +11,12 @@ interface FileItem {
   dir?: string;
   isDir?: boolean;
   exists?: boolean;
-  addedAt?: string;
-}
-
-interface ConversationSummary {
-  id: string;
-  title: string;
-  count: number;
-  updatedAt?: string;
 }
 
 interface ToolPayload {
-  mode?: 'inline' | 'panel';
+  mode?: 'inline';
   title?: string;
   items?: FileItem[];
-  initialTab?: 'conversation' | 'history';
-  conversations?: ConversationSummary[];
-  selectedConversationId?: string;
-  conversationItems?: FileItem[];
-  historyItems?: FileItem[];
 }
 
 interface ActionResult {
@@ -40,32 +27,16 @@ interface ActionResult {
 }
 
 interface AppState {
-  mode: 'inline' | 'panel';
   title: string;
   items: FileItem[];
-  activeTab: 'conversation' | 'history';
-  conversations: ConversationSummary[];
-  selectedConversationId: string;
-  conversationItems: FileItem[];
-  historyItems: FileItem[];
-  filterQuery: string;
-  manualPath: string;
   loading: boolean;
   toast: { text: string; kind: 'info' | 'warning' | 'error' } | null;
   flashMap: Record<string, string>;
 }
 
 const state: AppState = {
-  mode: 'inline',
   title: '文件快速定位',
   items: [],
-  activeTab: 'conversation',
-  conversations: [],
-  selectedConversationId: '',
-  conversationItems: [],
-  historyItems: [],
-  filterQuery: '',
-  manualPath: '',
   loading: true,
   toast: null,
   flashMap: {},
@@ -110,27 +81,14 @@ function setFlash(key: string, label: string): void {
 function applyPayload(payload: ToolPayload | undefined): void {
   if (!payload || typeof payload !== 'object') return;
   state.loading = false;
-  if (payload.mode === 'panel') {
-    state.mode = 'panel';
-    if (payload.initialTab === 'history' || payload.initialTab === 'conversation') {
-      state.activeTab = payload.initialTab;
-    }
-    state.conversations = Array.isArray(payload.conversations) ? payload.conversations : [];
-    state.selectedConversationId = payload.selectedConversationId || '';
-    state.conversationItems = Array.isArray(payload.conversationItems) ? payload.conversationItems : [];
-    state.historyItems = Array.isArray(payload.historyItems) ? payload.historyItems : [];
-  } else {
-    state.mode = 'inline';
-    state.title = payload.title || '文件快速定位';
-    state.items = Array.isArray(payload.items) ? payload.items : [];
-  }
+  state.title = payload.title || '文件快速定位';
+  state.items = Array.isArray(payload.items) ? payload.items : [];
   render();
 }
 
 function parseInputPreview(args: Record<string, any> | undefined): void {
   if (!args || typeof args !== 'object') return;
   if (Array.isArray(args.files)) {
-    state.mode = 'inline';
     state.title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : '文件快速定位';
     state.items = args.files
       .map((entry: any) => {
@@ -210,7 +168,7 @@ async function handleReveal(path: string, flashKey: string, openParent = false):
     });
     const sc = (res && res.structuredContent ? res.structuredContent : {}) as ActionResult;
     if (res && res.isError) {
-      showToast(sc.message || '打开文件资源管理器失败', 'error');
+      showToast(sc.message || '打开文件管理器失败', 'error');
       return;
     }
     setFlash(flashKey, '已打开 ✓');
@@ -240,32 +198,9 @@ async function handleCopy(text: string, flashKey: string): Promise<void> {
   }
 }
 
-async function handleRefresh(conversationId?: string): Promise<void> {
-  try {
-    const res = await app.callServerTool({
-      name: 'app_refresh_panel',
-      arguments: conversationId ? { conversationId } : {},
-    });
-    const sc = (res && res.structuredContent ? res.structuredContent : undefined) as ToolPayload | undefined;
-    if (sc) {
-      applyPayload(sc);
-    }
-  } catch (err: any) {
-    showToast(err && err.message ? err.message : '刷新失败', 'error');
-  }
-}
-
-function renderFileList(items: FileItem[], prefix: string): HTMLElement {
+function renderFileList(items: FileItem[]): HTMLElement {
   if (items.length === 0) {
-    return el(
-      'div',
-      'empty-state',
-      state.filterQuery.trim()
-        ? '没有匹配筛选条件的文件。'
-        : state.mode === 'panel' && state.activeTab === 'conversation'
-          ? '当前对话暂无已记录的本地文件链接，可尝试切换上方对话或在输入框中直接定位路径。'
-          : '暂无文件记录。',
-    );
+    return el('div', 'empty-state', '暂无可展示的文件路径。');
   }
 
   const list = el('div', 'file-list');
@@ -296,8 +231,8 @@ function renderFileList(items: FileItem[], prefix: string): HTMLElement {
     info.appendChild(textCol);
 
     const actions = el('div', 'file-actions');
-    const revealKey = `${prefix}:reveal:${idx}`;
-    const copyKey = `${prefix}:copy:${idx}`;
+    const revealKey = `reveal:${idx}`;
+    const copyKey = `copy:${idx}`;
 
     const revealBtn = el(
       'button',
@@ -344,7 +279,16 @@ function getCommonFolder(items: FileItem[]): string | null {
   return null;
 }
 
-function renderInline(root: HTMLElement): void {
+function render(): void {
+  const root = document.getElementById('app');
+  if (!root) return;
+  root.replaceChildren();
+
+  if (state.loading) {
+    root.appendChild(el('div', 'empty-state', '正在加载文件列表...'));
+    return;
+  }
+
   const header = el('div', 'header-row');
   const titleWrap = el('div', 'title-wrap');
   titleWrap.appendChild(createFolderSvg('title-icon'));
@@ -370,153 +314,7 @@ function renderInline(root: HTMLElement): void {
   if (state.toast) {
     root.appendChild(el('div', `toast ${state.toast.kind}`, state.toast.text));
   }
-  root.appendChild(renderFileList(state.items, 'inline'));
-}
-
-function renderPanel(root: HTMLElement): void {
-  const header = el('div', 'header-row');
-  const titleWrap = el('div', 'title-wrap');
-  titleWrap.appendChild(createFolderSvg('title-icon'));
-  titleWrap.appendChild(el('span', 'title-text', 'File Explorer'));
-  header.appendChild(titleWrap);
-
-  const refreshBtn = el('button', 'btn btn-sm', '刷新列表');
-  refreshBtn.type = 'button';
-  refreshBtn.addEventListener('click', () => {
-    void handleRefresh(state.selectedConversationId);
-  });
-  header.appendChild(refreshBtn);
-  root.appendChild(header);
-
-  const manualBar = el('div', 'manual-bar');
-  const manualInput = el('input', 'input');
-  manualInput.type = 'text';
-  manualInput.placeholder = '输入本地路径、file:/// 或 antigravity:// 链接，回车打开...';
-  manualInput.value = state.manualPath;
-  manualInput.addEventListener('input', () => {
-    state.manualPath = manualInput.value;
-  });
-  manualInput.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && state.manualPath.trim()) {
-      void handleReveal(state.manualPath, 'panel:manual', false);
-    }
-  });
-
-  const locateBtn = el(
-    'button',
-    `btn btn-primary${state.flashMap['panel:manual'] ? ' btn-success' : ''}`,
-    state.flashMap['panel:manual'] || '定位',
-  );
-  locateBtn.type = 'button';
-  locateBtn.addEventListener('click', () => {
-    if (state.manualPath.trim()) {
-      void handleReveal(state.manualPath, 'panel:manual', false);
-    }
-  });
-  manualBar.appendChild(manualInput);
-  manualBar.appendChild(locateBtn);
-  root.appendChild(manualBar);
-
-  if (state.toast) {
-    root.appendChild(el('div', `toast ${state.toast.kind}`, state.toast.text));
-  }
-
-  const tabsBar = el('div', 'tabs-bar');
-  const tabs = el('div', 'tabs');
-
-  const convTabBtn = el(
-    'button',
-    `tab-btn${state.activeTab === 'conversation' ? ' active' : ''}`,
-    `当前对话链接 (${state.conversationItems.length})`,
-  );
-  convTabBtn.type = 'button';
-  convTabBtn.addEventListener('click', () => {
-    state.activeTab = 'conversation';
-    render();
-  });
-
-  const histTabBtn = el(
-    'button',
-    `tab-btn${state.activeTab === 'history' ? ' active' : ''}`,
-    `历史记录 (${state.historyItems.length})`,
-  );
-  histTabBtn.type = 'button';
-  histTabBtn.addEventListener('click', () => {
-    state.activeTab = 'history';
-    render();
-  });
-
-  tabs.appendChild(convTabBtn);
-  tabs.appendChild(histTabBtn);
-  tabsBar.appendChild(tabs);
-  root.appendChild(tabsBar);
-
-  const controls = el('div', 'controls-stack');
-  if (state.activeTab === 'conversation' && state.conversations.length > 0) {
-    const convSelect = el('select', 'select');
-    for (const c of state.conversations) {
-      const opt = el('option');
-      opt.value = c.id;
-      const suffix = c.updatedAt ? ` · ${c.updatedAt}` : '';
-      opt.textContent = `${c.title} (${c.count} 项${suffix})`;
-      if (c.id === state.selectedConversationId) {
-        opt.selected = true;
-      }
-      convSelect.appendChild(opt);
-    }
-    convSelect.addEventListener('change', () => {
-      state.selectedConversationId = convSelect.value;
-      void handleRefresh(convSelect.value);
-    });
-    controls.appendChild(convSelect);
-  }
-
-  const filterInput = el('input', 'input');
-  filterInput.type = 'text';
-  filterInput.placeholder = '按文件名或路径关键词筛选...';
-  filterInput.value = state.filterQuery;
-  controls.appendChild(filterInput);
-  root.appendChild(controls);
-
-  const listSlot = el('div');
-  const getFilteredItems = (): FileItem[] => {
-    const sourceList = state.activeTab === 'conversation' ? state.conversationItems : state.historyItems;
-    const q = state.filterQuery.trim().toLowerCase();
-    return q
-      ? sourceList.filter(
-          (item) =>
-            item.path.toLowerCase().includes(q) ||
-            (item.label && item.label.toLowerCase().includes(q)) ||
-            (item.note && item.note.toLowerCase().includes(q)),
-        )
-      : sourceList;
-  };
-
-  filterInput.addEventListener('input', () => {
-    state.filterQuery = filterInput.value;
-    listSlot.replaceChildren(renderFileList(getFilteredItems(), `panel:${state.activeTab}`));
-  });
-
-  listSlot.appendChild(renderFileList(getFilteredItems(), `panel:${state.activeTab}`));
-  root.appendChild(listSlot);
-}
-
-function render(): void {
-  const root = document.getElementById('app');
-  if (!root) return;
-  root.className = `app-root mode-${state.mode}`;
-  root.replaceChildren();
-
-  if (state.loading) {
-    root.appendChild(el('div', 'empty-state', '正在加载 File Explorer...'));
-    return;
-  }
-
-  if (state.mode === 'panel') {
-    renderPanel(root);
-  } else {
-    renderInline(root);
-  }
+  root.appendChild(renderFileList(state.items));
 }
 
 async function init(): Promise<void> {

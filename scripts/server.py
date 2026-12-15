@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform MCP stdio server for File Explorer Opener (Antigravity Plugin + MCP App)."""
+"""Cross-platform MCP stdio server for File Explorer Opener (inline chat card only)."""
 
 import argparse
 import ctypes
@@ -9,19 +9,15 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.parse
 
 APP_URI = "ui://file-explorer-opener/app.html"
 APP_MIME_TYPE = "text/html;profile=mcp-app"
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
-MAX_HISTORY_ITEMS = 100
-MAX_CONVERSATIONS = 8
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST_HTML_PATH = os.path.join(PLUGIN_ROOT, "dist", "app.html")
-DEFAULT_BRAIN_DIR = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity", "brain")
 
 ZERO_WIDTH_CHARS = ("\u200b", "\ufeff", "\u200e", "\u200f")
 
@@ -38,11 +34,6 @@ RX_QUERY_SUFFIX = re.compile(r"\?[^\\/]*$")
 RX_COLON_LINE_COL = re.compile(r":\d+(?::\d+)?$")
 RX_PAREN_LINE_COL = re.compile(r"\(\d+(?:,\s*\d+)?\)$")
 RX_TRAILING_PUNCT = re.compile(r"[,;\uFF0C\u3002\uFF1A]+$")
-
-RX_MD_FILE_LINK = re.compile(r"\[([^\]]+)\]\((file:///[^\s\)]+)\)")
-RX_BARE_FILE_URI = re.compile(r"file:///[^\s\"'\)\]<>\x5c]+")
-RX_USER_REQ_TAG = re.compile(r"</?USER_REQUEST>", re.IGNORECASE)
-RX_META_BLOCK = re.compile(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", re.IGNORECASE | re.DOTALL)
 
 
 # ---------------------------------------------------------------------------
@@ -357,10 +348,7 @@ def normalize_input_path(raw: str) -> str:
     ide_match = RX_IDE_URI.match(s)
     if ide_match:
         rest = ide_match.group(1)
-        if os.name == "nt":
-            s = "file:///" + rest.lstrip("/")
-        else:
-            s = "file:///" + rest.lstrip("/")
+        s = "file:///" + rest.lstrip("/")
 
     if os.name == "nt":
         return _normalize_windows_path(s)
@@ -777,36 +765,7 @@ def set_clipboard_text(text: str) -> dict:
     return {"ok": False, "message": "未找到剪贴板工具（wl-copy / xclip / xsel）"}
 
 
-# ---------------------------------------------------------------------------
-# Transcript scanner & history storage
-# ---------------------------------------------------------------------------
-
-def _extract_text_content(content_field) -> str:
-    if isinstance(content_field, str):
-        return content_field
-    if isinstance(content_field, list):
-        parts = []
-        for item in content_field:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict) and isinstance(item.get("text"), str):
-                parts.append(item["text"])
-        return "\n".join(parts)
-    return ""
-
-
-def _clean_conv_title(raw_user_text: str, fallback_id: str) -> str:
-    txt = RX_META_BLOCK.sub("", raw_user_text or "")
-    txt = RX_USER_REQ_TAG.sub("", txt)
-    txt = " ".join(txt.split()).strip()
-    if not txt:
-        return f"对话 {fallback_id[:8]}"
-    if len(txt) > 48:
-        return txt[:45] + "..."
-    return txt
-
-
-def _build_file_item(resolved_path: str, label: str = "", note: str = "", source: str = "") -> dict:
+def _build_file_item(resolved_path: str, label: str = "", note: str = "") -> dict:
     is_dir = os.path.isdir(resolved_path)
     exists = os.path.exists(resolved_path)
     base = os.path.basename(resolved_path) or resolved_path
@@ -819,211 +778,7 @@ def _build_file_item(resolved_path: str, label: str = "", note: str = "", source
         "dir": parent_dir,
         "isDir": is_dir,
         "exists": exists,
-        "source": source,
     }
-
-
-def _scan_single_transcript(conv_id: str, jsonl_path: str) -> dict:
-    title = ""
-    planner_texts = []
-
-    try:
-        with open(jsonl_path, "r", encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except Exception:
-                    continue
-                rec_type = obj.get("type")
-                if rec_type == "USER_INPUT" and not title:
-                    raw_u = _extract_text_content(obj.get("content"))
-                    title = _clean_conv_title(raw_u, conv_id)
-                elif rec_type == "PLANNER_RESPONSE":
-                    txt = _extract_text_content(obj.get("content"))
-                    if txt:
-                        planner_texts.append(txt)
-    except Exception as exc:
-        print(f"[warn] Failed to scan {jsonl_path}: {exc}", file=sys.stderr)
-
-    if not title:
-        title = f"对话 {conv_id[:8]}"
-
-    items = []
-    seen = set()
-
-    # Newest assistant reply first; preserve link order within each reply
-    for txt in reversed(planner_texts):
-        md_labels = {}
-        for lbl, url in RX_MD_FILE_LINK.findall(txt):
-            if url not in md_labels and lbl.strip():
-                md_labels[url] = lbl.strip()
-
-        for url in RX_BARE_FILE_URI.findall(txt):
-            resolved = normalize_input_path(url)
-            if not resolved or not os.path.exists(resolved):
-                continue
-            key = os.path.normcase(resolved)
-            if key in seen:
-                continue
-            seen.add(key)
-            items.append(_build_file_item(resolved, label=md_labels.get(url, ""), source="transcript"))
-
-    return {
-        "id": conv_id,
-        "title": title,
-        "items": items,
-    }
-
-
-def scan_recent_conversations(
-    brain_dir: str = DEFAULT_BRAIN_DIR,
-    selected_id: str = None,
-    max_conversations: int = MAX_CONVERSATIONS,
-) -> dict:
-    if not brain_dir or not os.path.isdir(brain_dir):
-        return {
-            "conversations": [],
-            "selectedConversationId": "",
-            "conversationItems": [],
-        }
-
-    candidates = []
-    try:
-        for entry in os.scandir(brain_dir):
-            if not entry.is_dir():
-                continue
-            jsonl = os.path.join(entry.path, ".system_generated", "logs", "transcript.jsonl")
-            if os.path.isfile(jsonl):
-                try:
-                    mtime = os.path.getmtime(jsonl)
-                except OSError:
-                    mtime = 0.0
-                candidates.append((mtime, entry.name, jsonl))
-    except Exception as exc:
-        print(f"[warn] Error scanning brain dir {brain_dir}: {exc}", file=sys.stderr)
-
-    candidates.sort(key=lambda t: t[0], reverse=True)
-    candidates = candidates[:max_conversations]
-
-    conversations = []
-    items_by_id = {}
-    for mtime, conv_id, jsonl in candidates:
-        parsed = _scan_single_transcript(conv_id, jsonl)
-        updated_str = time.strftime("%m-%d %H:%M", time.localtime(mtime)) if mtime else ""
-        conversations.append({
-            "id": conv_id,
-            "title": parsed["title"],
-            "count": len(parsed["items"]),
-            "updatedAt": updated_str,
-        })
-        items_by_id[conv_id] = parsed["items"]
-
-    resolved_selected = ""
-    if selected_id and selected_id in items_by_id:
-        resolved_selected = selected_id
-    else:
-        for conv in conversations:
-            if conv["count"] > 0:
-                resolved_selected = conv["id"]
-                break
-        if not resolved_selected and conversations:
-            resolved_selected = conversations[0]["id"]
-
-    return {
-        "conversations": conversations,
-        "selectedConversationId": resolved_selected,
-        "conversationItems": items_by_id.get(resolved_selected, []),
-    }
-
-
-def _history_file_path(data_dir: str) -> str:
-    return os.path.join(data_dir, "history.json")
-
-
-def load_history(data_dir: str) -> list:
-    path = _history_file_path(data_dir)
-    if not os.path.isfile(path):
-        return []
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-        if not isinstance(data, list):
-            return []
-        refreshed = []
-        for entry in data:
-            if not isinstance(entry, dict) or not entry.get("path"):
-                continue
-            p = entry["path"]
-            item = _build_file_item(
-                p,
-                label=entry.get("label", ""),
-                note=entry.get("note", ""),
-                source="history",
-            )
-            item["addedAt"] = entry.get("addedAt", "")
-            refreshed.append(item)
-        return refreshed
-    except Exception as exc:
-        print(f"[warn] Failed to load history: {exc}", file=sys.stderr)
-        return []
-
-
-def save_history_items(data_dir: str, new_items: list) -> None:
-    if not new_items:
-        return
-    os.makedirs(data_dir, exist_ok=True)
-    existing = load_history(data_dir)
-    now_str = time.strftime("%Y-%m-%d %H:%M")
-
-    merged = []
-    seen = set()
-
-    for raw in new_items:
-        p = raw.get("path", "")
-        if not p:
-            continue
-        key = os.path.normcase(p)
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append({
-            "path": p,
-            "label": raw.get("label", ""),
-            "note": raw.get("note", ""),
-            "addedAt": now_str,
-        })
-
-    for old in existing:
-        p = old.get("path", "")
-        if not p:
-            continue
-        key = os.path.normcase(p)
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append({
-            "path": p,
-            "label": old.get("label", ""),
-            "note": old.get("note", ""),
-            "addedAt": old.get("addedAt", ""),
-        })
-
-    merged = merged[:MAX_HISTORY_ITEMS]
-    target = _history_file_path(data_dir)
-    fd, tmp_path = tempfile.mkstemp(prefix="history_", suffix=".tmp", dir=data_dir)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(merged, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, target)
-    except Exception:
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
-        raise
 
 
 # ---------------------------------------------------------------------------
@@ -1031,9 +786,7 @@ def save_history_items(data_dir: str, new_items: list) -> None:
 # ---------------------------------------------------------------------------
 
 class FileExplorerMcpServer:
-    def __init__(self, data_dir: str, brain_dir: str = DEFAULT_BRAIN_DIR, dist_html_path: str = DIST_HTML_PATH):
-        self.data_dir = data_dir
-        self.brain_dir = brain_dir
+    def __init__(self, dist_html_path: str = DIST_HTML_PATH):
         self.dist_html_path = dist_html_path
 
     def handle_request(self, req: dict):
@@ -1073,7 +826,7 @@ class FileExplorerMcpServer:
                     {
                         "uri": APP_URI,
                         "name": "File Explorer Opener UI",
-                        "description": "Interactive inline cards and side-pane explorer for File Explorer / Finder",
+                        "description": "Interactive inline chat cards for File Explorer / Finder",
                         "mimeType": APP_MIME_TYPE,
                         "_meta": {
                             "ui": {
@@ -1165,40 +918,6 @@ class FileExplorerMcpServer:
                 },
             },
             {
-                "name": "open_file_explorer",
-                "title": "File Explorer",
-                "description": (
-                    "打开 File Explorer 面板，自动提取当前及近期对话中的文件链接，"
-                    "并提供手动路径定位和历史记录，支持一键在系统文件管理器中打开。"
-                ),
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "conversationId": {
-                            "type": "string",
-                            "description": "可选，指定要展示的对话 ID",
-                        },
-                        "initialTab": {
-                            "type": "string",
-                            "enum": ["conversation", "history"],
-                            "description": "可选，初始标签页",
-                        },
-                    },
-                },
-                "_meta": {
-                    "ui": {
-                        "resourceUri": APP_URI,
-                        "visibility": ["model", "app"],
-                    },
-                    "com.google.antigravity/ui": {
-                        "entrypoints": [
-                            {"type": "aux_pane", "title": "File Explorer"},
-                            {"type": "global", "title": "File Explorer"},
-                        ]
-                    },
-                },
-            },
-            {
                 "name": "app_reveal_in_explorer",
                 "title": "在文件管理器中打开",
                 "description": "UI 内部调用：在系统文件管理器中打开并高亮选中指定文件或目录。",
@@ -1233,35 +952,15 @@ class FileExplorerMcpServer:
                     }
                 },
             },
-            {
-                "name": "app_refresh_panel",
-                "title": "刷新面板文件列表",
-                "description": "UI 内部调用：重新扫描最近对话链接与历史记录。",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "conversationId": {"type": "string"},
-                    },
-                },
-                "_meta": {
-                    "ui": {
-                        "visibility": ["app"],
-                    }
-                },
-            },
         ]
 
     def _dispatch_tool(self, req_id, tool_name: str, args: dict):
         if tool_name == "show_files":
             return self._handle_show_files(req_id, args)
-        if tool_name == "open_file_explorer":
-            return self._handle_open_panel(req_id, args)
         if tool_name == "app_reveal_in_explorer":
             return self._handle_app_reveal(req_id, args)
         if tool_name == "app_copy_path":
             return self._handle_app_copy(req_id, args)
-        if tool_name == "app_refresh_panel":
-            return self._handle_app_refresh(req_id, args)
         return self._tool_error(req_id, f"Unknown tool: {tool_name}")
 
     def _handle_show_files(self, req_id, args: dict):
@@ -1295,14 +994,9 @@ class FileExplorerMcpServer:
             if key in seen:
                 continue
             seen.add(key)
-            items.append(_build_file_item(resolved, label=label, note=note, source="inline"))
+            items.append(_build_file_item(resolved, label=label, note=note))
             if len(items) >= 12:
                 break
-
-        try:
-            save_history_items(self.data_dir, items)
-        except Exception as exc:
-            print(f"[warn] Failed to save history: {exc}", file=sys.stderr)
 
         payload = {
             "mode": "inline",
@@ -1312,35 +1006,6 @@ class FileExplorerMcpServer:
         paths_preview = ", ".join(item["path"] for item in items)
         summary = f"已渲染文件卡片「{title}」，共 {len(items)} 项：{paths_preview}" if items else f"卡片「{title}」无有效路径"
         return self._tool_ok(req_id, summary, payload)
-
-    def _build_panel_payload(self, conversation_id: str = None, initial_tab: str = "conversation") -> dict:
-        scan = scan_recent_conversations(
-            brain_dir=self.brain_dir,
-            selected_id=conversation_id,
-            max_conversations=MAX_CONVERSATIONS,
-        )
-        history_items = load_history(self.data_dir)
-        return {
-            "mode": "panel",
-            "initialTab": initial_tab if initial_tab in ("conversation", "history") else "conversation",
-            "conversations": scan["conversations"],
-            "selectedConversationId": scan["selectedConversationId"],
-            "conversationItems": scan["conversationItems"],
-            "historyItems": history_items,
-        }
-
-    def _handle_open_panel(self, req_id, args: dict):
-        conv_id = args.get("conversationId")
-        initial_tab = args.get("initialTab") or "conversation"
-        payload = self._build_panel_payload(conversation_id=conv_id, initial_tab=initial_tab)
-        count = len(payload["conversationItems"])
-        summary = f"已打开 File Explorer 面板（当前对话共提取 {count} 个文件链接，历史记录 {len(payload['historyItems'])} 条）。"
-        return self._tool_ok(req_id, summary, payload)
-
-    def _handle_app_refresh(self, req_id, args: dict):
-        conv_id = args.get("conversationId")
-        payload = self._build_panel_payload(conversation_id=conv_id, initial_tab="conversation")
-        return self._tool_ok(req_id, "已刷新文件列表", payload)
 
     def _handle_app_reveal(self, req_id, args: dict):
         raw_path = args.get("path", "")
@@ -1414,14 +1079,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="File Explorer Opener MCP Server")
     parser.add_argument(
         "--data-dir",
-        default=os.path.join(PLUGIN_ROOT, "data"),
-        help="Persistent directory for history storage",
+        default="",
+        help="Optional unused flag kept for backwards compatibility",
     )
-    args = parser.parse_args()
+    parser.parse_args()
 
     init_com()
-    os.makedirs(args.data_dir, exist_ok=True)
-    server = FileExplorerMcpServer(data_dir=args.data_dir)
+    server = FileExplorerMcpServer()
     run_stdio_loop(server)
 
 

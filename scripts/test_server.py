@@ -74,73 +74,7 @@ class PathNormalizationTests(unittest.TestCase):
         self.assertEqual(srv.normalize_input_path("not a real path"), "")
 
 
-class TranscriptScannerTests(unittest.TestCase):
-    def setUp(self):
-        self.temp_dir = tempfile.mkdtemp(prefix="feo_brain_test_")
-        self.files_dir = os.path.join(self.temp_dir, "workspace")
-        os.makedirs(self.files_dir, exist_ok=True)
-
-        self.f1 = os.path.join(self.files_dir, "first.py")
-        self.f2 = os.path.join(self.files_dir, "second.md")
-        self.f3 = os.path.join(self.files_dir, "third.txt")
-        self.hidden_thinking_file = os.path.join(self.files_dir, "thinking_only.txt")
-        for f in (self.f1, self.f2, self.f3, self.hidden_thinking_file):
-            with open(f, "w", encoding="utf-8") as fh:
-                fh.write("x")
-
-        conv_dir = os.path.join(self.temp_dir, "conv-1111", ".system_generated", "logs")
-        os.makedirs(conv_dir, exist_ok=True)
-        jsonl_path = os.path.join(conv_dir, "transcript.jsonl")
-
-        records = [
-            {
-                "type": "USER_INPUT",
-                "content": "<USER_REQUEST>\n帮我整理一下项目文件\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\ntime\n</ADDITIONAL_METADATA>",
-            },
-            {
-                "type": "PLANNER_RESPONSE",
-                "thinking": f"Should ignore {_to_file_uri(self.hidden_thinking_file)}",
-                "tool_calls": [{"args": _to_file_uri(self.hidden_thinking_file)}],
-                "content": f"旧回复：[first.py]({_to_file_uri(self.f1)}#L1-L5) 与占位符 file:///...",
-            },
-            {
-                "type": "PLANNER_RESPONSE",
-                "content": (
-                    f"最新回复：[second.md]({_to_file_uri(self.f2)})、"
-                    f"{_to_file_uri(self.f3)} 和重复的 {_to_file_uri(self.f1)}"
-                ),
-            },
-        ]
-        with open(jsonl_path, "w", encoding="utf-8") as fh:
-            for rec in records:
-                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-
-    def tearDown(self):
-        shutil.rmtree(self.temp_dir, ignore_errors=True)
-
-    def test_scan_orders_newest_reply_first_and_filters_noise(self):
-        res = srv.scan_recent_conversations(brain_dir=self.temp_dir, max_conversations=5)
-        self.assertEqual(len(res["conversations"]), 1)
-        self.assertEqual(res["conversations"][0]["title"], "帮我整理一下项目文件")
-        self.assertEqual(res["selectedConversationId"], "conv-1111")
-
-        paths = [item["path"] for item in res["conversationItems"]]
-        expected = [
-            os.path.abspath(self.f2),
-            os.path.abspath(self.f3),
-            os.path.abspath(self.f1),
-        ]
-        self.assertEqual(paths, expected)
-        self.assertEqual(res["conversationItems"][0]["label"], "second.md")
-
-
 class StdioProtocolTests(unittest.TestCase):
-    def setUp(self):
-        self.data_dir = tempfile.mkdtemp(prefix="feo_data_test_")
-
-    def tearDown(self):
-        shutil.rmtree(self.data_dir, ignore_errors=True)
-
     def _rpc(self, proc, req_id, method, params=None):
         msg = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
@@ -156,7 +90,7 @@ class StdioProtocolTests(unittest.TestCase):
         self.assertLess(os.path.getsize(DIST_HTML), 1024 * 1024)
 
         proc = subprocess.Popen(
-            [sys.executable, "-u", SERVER_PATH, "--data-dir", self.data_dir],
+            [sys.executable, "-u", SERVER_PATH],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -192,21 +126,17 @@ class StdioProtocolTests(unittest.TestCase):
             tools_by_name = {t["name"]: t for t in tools_resp["result"]["tools"]}
             self.assertEqual(
                 set(tools_by_name.keys()),
-                {"show_files", "open_file_explorer", "app_reveal_in_explorer", "app_copy_path", "app_refresh_panel"},
+                {"show_files", "app_reveal_in_explorer", "app_copy_path"},
             )
+            for tool in tools_by_name.values():
+                self.assertNotIn("com.google.antigravity/ui", tool.get("_meta", {}))
+
             self.assertEqual(
                 tools_by_name["show_files"]["_meta"]["ui"]["resourceUri"],
                 srv.APP_URI,
             )
-            self.assertNotIn("com.google.antigravity/ui", tools_by_name["show_files"]["_meta"])
-            self.assertEqual(
-                tools_by_name["open_file_explorer"]["_meta"]["com.google.antigravity/ui"]["entrypoints"],
-                [
-                    {"type": "aux_pane", "title": "File Explorer"},
-                    {"type": "global", "title": "File Explorer"},
-                ],
-            )
             self.assertEqual(tools_by_name["app_reveal_in_explorer"]["_meta"]["ui"]["visibility"], ["app"])
+            self.assertEqual(tools_by_name["app_copy_path"]["_meta"]["ui"]["visibility"], ["app"])
 
             notepad = os.path.abspath(os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "notepad.exe"))
             show_resp = self._rpc(
@@ -219,14 +149,6 @@ class StdioProtocolTests(unittest.TestCase):
             self.assertEqual(sc_show["mode"], "inline")
             self.assertEqual(len(sc_show["items"]), 1)
             self.assertEqual(os.path.normcase(sc_show["items"][0]["path"]), os.path.normcase(notepad))
-
-            open_resp = self._rpc(proc, 7, "tools/call", {"name": "open_file_explorer", "arguments": {}})
-            sc_open = open_resp["result"]["structuredContent"]
-            self.assertEqual(sc_open["mode"], "panel")
-            self.assertGreaterEqual(len(sc_open["historyItems"]), 1)
-
-            refresh_resp = self._rpc(proc, 8, "tools/call", {"name": "app_refresh_panel", "arguments": {}})
-            self.assertEqual(refresh_resp["result"]["structuredContent"]["mode"], "panel")
         finally:
             try:
                 proc.stdin.close()

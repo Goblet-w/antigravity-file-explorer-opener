@@ -4,9 +4,7 @@
       "command": "python",
       "args": [
         "-u",
-        "${PLUGIN_ROOT}/scripts/server.py",
-        "--data-dir",
-        "${PLUGIN_DATA}"
+        "${PLUGIN_ROOT}/scripts/server.py"
       ],
       "env": {
         "PYTHONUTF8": "1",

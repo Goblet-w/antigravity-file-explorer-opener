@@ -2,7 +2,7 @@
   "name": "file-explorer-opener",
   "displayName": "File Explorer Opener",
   "version": "1.0.0",
-  "description": "在对话内联卡片和侧边栏面板中一键打开文件管理器并高亮定位文件（Show in File Explorer / Finder），支持自动置顶窗口、复制路径及自动提取对话中的文件链接。",
+  "description": "在对话内联卡片中一键打开系统文件管理器并高亮定位文件（Show in File Explorer / Finder），支持 Windows 自动置顶窗口与一键复制路径。",
   "author": {
     "name": "Goblet-w",
     "url": "https://github.com/Goblet-w"
@@ -11,8 +11,8 @@
   "repository": "https://github.com/Goblet-w/antigravity-file-explorer-opener",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "打开 File Explorer 面板查看当前对话的文件链接",
     "把刚才修改和生成的文件列出来，方便我在文件管理器中打开",
-    "在文件管理器中定位当前项目目录"
+    "在文件管理器中定位当前项目根目录和核心源码",
+    "展示本次构建产物的文件位置卡片"
   ]
 }
